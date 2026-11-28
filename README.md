@@ -15,7 +15,7 @@ Coordinador: Freddy Isai Solis Gomez
 
 ## Qué hace
 
-Registra gastos en dólares, sugiere la categoría de cada gasto automáticamente con machine learning, y muestra gráficos de en qué se gasta el dinero.
+Registra gastos en dólares y sugiere la categoría de cada gasto automáticamente con machine learning (TF-IDF y Naive Bayes, 90.58% de precisión). Además ofrece gráficos de gastos por categoría, presupuestos mensuales con alertas al 80% y 100%, metas de ahorro con abonos y progreso, y reportes mensuales descargables.
 
 ## Categorías de gasto
 
@@ -35,3 +35,8 @@ streamlit run app.py
 ```
 python probar_db.py
 ```
+## Documentación
+
+- Manual de usuario: docs/manual_usuario.md
+- Librerías usadas y por qué: docs/librerias.md
+- Informe de diseño y pruebas: docs/informe_diseno_pruebas.md

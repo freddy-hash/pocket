@@ -1,21 +1,63 @@
+import html
+
 import streamlit as st
+
 from src.database import db
 from src.utils.validaciones import validar_monto, validar_texto_no_vacio
+
+DORADO = "#D4AF37"
+VERDE = "#10B981"
+
+
+def _barra(porcentaje: float, color: str) -> str:
+    ancho = min(max(porcentaje, 0.0), 100.0)
+    return (
+        '<div style="background:rgba(128,128,128,.25);border-radius:999px;height:14px;'
+        'overflow:hidden;margin:.5rem 0;">'
+        '<div style="width:' + f"{ancho:.1f}" + '%;height:100%;border-radius:999px;background:'
+        + color + ';transition:width .6s ease;"></div></div>'
+    )
+
+
+def _encabezado(nombre: str, porcentaje: float, completa: bool) -> str:
+    color = VERDE if completa else DORADO
+    insignia = ""
+    if completa:
+        insignia = (
+            '<span style="background:' + VERDE + '33;color:' + VERDE + ';border:1px solid ' + VERDE
+            + ';padding:.15rem .7rem;border-radius:999px;font-size:.75rem;font-weight:600;'
+            'margin-left:.6rem;">Meta completada</span>'
+        )
+    return (
+        '<div style="display:flex;justify-content:space-between;align-items:center;gap:1rem;">'
+        '<div style="font-size:1.1rem;font-weight:600;">' + html.escape(str(nombre)) + insignia + "</div>"
+        '<div style="font-size:1.8rem;font-weight:700;color:' + color + ';">' + f"{porcentaje:.0f}" + "%</div></div>"
+    )
 
 
 def mostrar_seccion_metas(id_usuario: int):
     """Muestra el formulario para crear metas de ahorro y la lista interactiva con opciones de abono."""
-    st.subheader("🎯 Metas de Ahorro")
+    if st.session_state.pop("meta_festejo", False):
+        st.balloons()
+    aviso = st.session_state.pop("meta_aviso", None)
+    if aviso:
+        st.toast(aviso, icon="✅")
 
-    tab_crear, tab_listar = st.tabs(["Crear Meta", "Mis Metas"])
+    st.subheader("Metas de ahorro")
+
+    tab_crear, tab_listar = st.tabs(["Crear meta", "Mis metas"])
 
     with tab_crear:
-        with st.form("form_meta"):
-            nombre = st.text_input("Nombre de la Meta (ej. Fondo de emergencia, Viaje)")
-            monto_objetivo = st.number_input("Monto Objetivo ($)", min_value=1.0, step=50.0, format="%.2f")
-            ahorro_inicial = st.number_input("Ahorro Inicial ($)", min_value=0.0, step=10.0, format="%.2f")
+        with st.container(border=True):
+            with st.form("form_meta", border=False):
+                nombre = st.text_input("Nombre de la meta (ej. Fondo de emergencia, Viaje)")
+                col_a, col_b = st.columns(2)
+                with col_a:
+                    monto_objetivo = st.number_input("Monto objetivo ($)", min_value=1.0, step=50.0, format="%.2f")
+                with col_b:
+                    ahorro_inicial = st.number_input("Ahorro inicial ($)", min_value=0.0, step=10.0, format="%.2f")
 
-            enviar = st.form_submit_button("Guardar Meta")
+                enviar = st.form_submit_button("Guardar meta")
 
         if enviar:
             ok_nombre, nombre_limpio = validar_texto_no_vacio(nombre, "El nombre de la meta")
@@ -52,51 +94,75 @@ def mostrar_seccion_metas(id_usuario: int):
                     meta_creada = metas_actuales[-1]
                     ok_abono, msg_abono = db.abonar_meta(id_usuario, meta_creada["id"], inicial_validado)
                     if not ok_abono:
-                        st.warning(f"{mensaje} Sin embargo, no se pudo aplicar el ahorro inicial: {msg_abono}")
+                        st.session_state["meta_aviso"] = (
+                            f"{mensaje} Sin embargo, no se pudo aplicar el ahorro inicial: {msg_abono}"
+                        )
                         st.rerun()
                         return
 
-            st.success(mensaje)
+            st.session_state["meta_aviso"] = mensaje
             st.rerun()
 
     with tab_listar:
-        st.markdown("### Estado de tus Metas")
         metas = db.listar_metas(id_usuario)
 
         if not metas:
-            st.info("Todavía no has registrado metas de ahorro.")
-        else:
-            for m in metas:
-                ahorrado = float(m.get("monto_ahorrado", 0.0) or 0.0)
-                objetivo = float(m.get("monto_objetivo", 0.0) or 0.0)
+            with st.container(border=True):
+                st.markdown("**Aún no tienes metas**")
+                st.write("Crea tu primera meta de ahorro en la pestaña de al lado.")
+            return
 
-                porcentaje = (ahorrado / objetivo * 100.0) if objetivo > 0 else 0.0
-                progreso = min(max(ahorrado / objetivo, 0.0), 1.0) if objetivo > 0 else 0.0
+        total_ahorrado = sum(float(m.get("monto_ahorrado", 0.0) or 0.0) for m in metas)
+        completadas = sum(
+            1
+            for m in metas
+            if float(m.get("monto_objetivo", 0.0) or 0.0) > 0
+            and float(m.get("monto_ahorrado", 0.0) or 0.0) >= float(m.get("monto_objetivo", 0.0) or 0.0)
+        )
 
-                st.markdown(f"#### 🏷️ {m['nombre']}")
-                st.progress(progreso)
+        c1, c2, c3 = st.columns(3)
+        with c1:
+            with st.container(border=True):
+                st.metric("Metas activas", len(metas))
+        with c2:
+            with st.container(border=True):
+                st.metric("Total ahorrado", f"${total_ahorrado:,.2f}")
+        with c3:
+            with st.container(border=True):
+                st.metric("Completadas", completadas)
 
-                col1, col2, col3 = st.columns(3)
+        for m in metas:
+            ahorrado = float(m.get("monto_ahorrado", 0.0) or 0.0)
+            objetivo = float(m.get("monto_objetivo", 0.0) or 0.0)
+
+            porcentaje = (ahorrado / objetivo * 100.0) if objetivo > 0 else 0.0
+            completa = objetivo > 0 and ahorrado >= objetivo
+            faltan = max(objetivo - ahorrado, 0.0)
+            color = VERDE if completa else DORADO
+
+            with st.container(border=True):
+                st.markdown(_encabezado(m["nombre"], porcentaje, completa), unsafe_allow_html=True)
+                st.markdown(_barra(porcentaje, color), unsafe_allow_html=True)
+
+                col1, col2 = st.columns([5, 1])
                 with col1:
                     st.markdown(
-                        f"Ahorrado: **\\${ahorrado:.2f}** / \\${objetivo:.2f} (**{porcentaje:.1f}%**)"                    )
-
+                        '<div style="font-size:.9rem;opacity:.85;">Ahorrado &#36;' + f"{ahorrado:,.2f}"
+                        + " de &#36;" + f"{objetivo:,.2f}" + " · Faltan &#36;" + f"{faltan:,.2f}"
+                        + " · Creada " + html.escape(str(m["fecha_creacion"])) + "</div>",
+                        unsafe_allow_html=True,
+                    )
                 with col2:
-                    st.markdown(f"Creada: **{m['fecha_creacion']}**")
-                with col3:
                     if st.button("Eliminar", key=f"del_meta_{m['id']}"):
                         ok, mensaje = db.borrar_meta(id_usuario, m["id"])
                         if ok:
-                            st.success(mensaje)
+                            st.session_state["meta_aviso"] = mensaje
                             st.rerun()
                         else:
                             st.error(mensaje)
 
-                if objetivo > 0 and ahorrado >= objetivo:
-                    st.success(f"🎉 Meta '{m['nombre']}' completada al {porcentaje:.1f}%.")
-
                 with st.expander(f"Abonar a '{m['nombre']}'"):
-                    with st.form(f"form_abonar_{m['id']}"):
+                    with st.form(f"form_abonar_{m['id']}", border=False):
                         monto_abono = st.number_input(
                             "Monto a abonar ($)",
                             min_value=0.1,
@@ -104,7 +170,7 @@ def mostrar_seccion_metas(id_usuario: int):
                             format="%.2f",
                             key=f"input_abono_{m['id']}",
                         )
-                        btn_abonar = st.form_submit_button("Confirmar Abono")
+                        btn_abonar = st.form_submit_button("Confirmar abono")
 
                     if btn_abonar:
                         ok_abono_val, abono_validado = validar_monto(monto_abono)
@@ -115,9 +181,9 @@ def mostrar_seccion_metas(id_usuario: int):
                                 id_usuario, m["id"], float(abono_validado)
                             )
                             if ok_abono:
-                                st.success(msg_abono)
+                                if objetivo > 0 and ahorrado < objetivo and ahorrado + float(abono_validado) >= objetivo:
+                                    st.session_state["meta_festejo"] = True
+                                st.session_state["meta_aviso"] = msg_abono
                                 st.rerun()
                             else:
                                 st.error(msg_abono)
-
-                st.divider()

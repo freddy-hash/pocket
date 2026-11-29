@@ -1,8 +1,15 @@
-from datetime import date
+import html
 import re
+from datetime import date
+
 import streamlit as st
+
 from src.database import db
 from src.utils.validaciones import validar_fecha_iso, validar_monto
+
+VERDE = "#10B981"
+AMARILLO = "#F59E0B"
+ROJO = "#EF4444"
 
 
 def _validar_mes_aaaamm(mes_str: str) -> tuple[bool, str]:
@@ -66,7 +73,6 @@ def _obtener_meses_disponibles(id_usuario: int, mes_actual: str) -> list[str]:
                 if re.fullmatch(r"\d{4}-\d{2}", m):
                     meses.add(m)
     except TypeError:
-        # Si listar_presupuestos exige el parámetro mes, conservamos al menos mes_actual
         pass
     except Exception:
         pass
@@ -74,28 +80,59 @@ def _obtener_meses_disponibles(id_usuario: int, mes_actual: str) -> list[str]:
     return sorted(meses, reverse=True)
 
 
+def _color(porcentaje: float) -> str:
+    if porcentaje >= 100.0:
+        return ROJO
+    if porcentaje >= 80.0:
+        return AMARILLO
+    return VERDE
+
+
+def _barra(porcentaje: float, color: str) -> str:
+    ancho = min(max(porcentaje, 0.0), 100.0)
+    return (
+        '<div style="background:rgba(128,128,128,.25);border-radius:999px;height:12px;'
+        'overflow:hidden;margin:.5rem 0;">'
+        '<div style="width:' + f"{ancho:.1f}" + '%;height:100%;border-radius:999px;background:'
+        + color + ';transition:width .6s ease;"></div></div>'
+    )
+
+
+def _insignia(texto: str, color: str) -> str:
+    return (
+        '<span style="background:' + color + '33;color:' + color + ';border:1px solid ' + color
+        + ';padding:.15rem .7rem;border-radius:999px;font-size:.75rem;font-weight:600;'
+        'white-space:nowrap;">' + html.escape(texto) + "</span>"
+    )
+
+
 def mostrar_seccion_presupuestos(id_usuario: int):
     """Muestra el formulario para establecer presupuestos y el seguimiento por mes."""
-    st.subheader("🎯 Presupuestos Mensuales")
+    aviso = st.session_state.pop("pres_aviso", None)
+    if aviso:
+        st.toast(aviso, icon="✅")
 
-    tab_crear, tab_listar = st.tabs(["Establecer Presupuesto", "Ver Presupuestos"])
+    st.subheader("Presupuestos mensuales")
+
+    tab_crear, tab_listar = st.tabs(["Establecer presupuesto", "Ver presupuestos"])
 
     categorias = db.listar_categorias()
     cat_dict = {cat["nombre"]: cat["id"] for cat in categorias}
     mes_actual = date.today().strftime("%Y-%m")
 
     with tab_crear:
-        with st.form("form_presupuesto"):
-            if cat_dict:
-                categoria_nombre = st.selectbox("Categoría", list(cat_dict.keys()))
-            else:
-                st.warning("No hay categorías disponibles.")
-                categoria_nombre = None
+        with st.container(border=True):
+            with st.form("form_presupuesto", border=False):
+                if cat_dict:
+                    categoria_nombre = st.selectbox("Categoría", list(cat_dict.keys()))
+                else:
+                    st.warning("No hay categorías disponibles.")
+                    categoria_nombre = None
 
-            limite_input = st.number_input("Límite de Gasto ($)", min_value=0.0, step=10.0, format="%.2f")
-            mes_input = st.text_input("Mes (AAAA-MM)", value=mes_actual)
+                limite_input = st.number_input("Límite de gasto ($)", min_value=0.0, step=10.0, format="%.2f")
+                mes_input = st.text_input("Mes (AAAA-MM)", value=mes_actual)
 
-            enviar = st.form_submit_button("Guardar Presupuesto")
+                enviar = st.form_submit_button("Guardar presupuesto")
 
         if enviar:
             if not categoria_nombre:
@@ -121,7 +158,7 @@ def mostrar_seccion_presupuestos(id_usuario: int):
             )
 
             if ok:
-                st.success(mensaje)
+                st.session_state["pres_aviso"] = mensaje
                 st.rerun()
             else:
                 st.error(mensaje)
@@ -150,38 +187,70 @@ def mostrar_seccion_presupuestos(id_usuario: int):
             else:
                 mes_a_mostrar = mes_validado
 
-        st.markdown(f"### Presupuestos para el mes: **{mes_a_mostrar}**")
         presupuestos = db.listar_presupuestos(id_usuario, mes=mes_a_mostrar)
 
         if not presupuestos:
-            st.info(f"No has establecido presupuestos para {mes_a_mostrar}.")
-        else:
-            for p in presupuestos:
-                cat_nombre = p.get("categoria", "Sin categoría")
-                id_cat = p.get("id_categoria")
-                limite = float(p.get("limite", 0.0) or 0.0)
-                gastado = _obtener_gasto_categoria_mes(id_usuario, id_cat, cat_nombre, mes_a_mostrar)
+            with st.container(border=True):
+                st.markdown(f"**Sin presupuestos en {mes_a_mostrar}**")
+                st.write("Establece uno en la pestaña de al lado y aparecerá aquí.")
+            return
 
-                porcentaje = (gastado / limite * 100.0) if limite > 0 else 0.0
-                progreso = min(max(gastado / limite, 0.0), 1.0) if limite > 0 else 0.0
+        filas = []
+        for p in presupuestos:
+            cat_nombre = p.get("categoria", "Sin categoría")
+            id_cat = p.get("id_categoria")
+            limite = float(p.get("limite", 0.0) or 0.0)
+            gastado = _obtener_gasto_categoria_mes(id_usuario, id_cat, cat_nombre, mes_a_mostrar)
+            filas.append((p, cat_nombre, limite, gastado))
 
-                col1, col2, col3 = st.columns([3, 2, 1])
-                with col1:
-                    st.markdown(f"**{cat_nombre}**")
-                    st.caption(f"Gastado: **\\${gastado:.2f}** / Límite: **\\${limite:.2f}** ({porcentaje:.1f}%)")
-                with col2:
-                    st.progress(progreso)
-                with col3:
+        total_limite = sum(f[2] for f in filas)
+        total_gastado = sum(f[3] for f in filas)
+        disponible = total_limite - total_gastado
+
+        c1, c2, c3 = st.columns(3)
+        with c1:
+            with st.container(border=True):
+                st.metric("Presupuestado", f"${total_limite:,.2f}")
+        with c2:
+            with st.container(border=True):
+                st.metric("Gastado", f"${total_gastado:,.2f}")
+        with c3:
+            with st.container(border=True):
+                texto_disp = f"${disponible:,.2f}" if disponible >= 0 else f"-${abs(disponible):,.2f}"
+                st.metric("Disponible", texto_disp)
+
+        for p, cat_nombre, limite, gastado in filas:
+            porcentaje = (gastado / limite * 100.0) if limite > 0 else 0.0
+            color = _color(porcentaje)
+
+            if porcentaje >= 100.0:
+                insignia = _insignia("Alerta 100%: límite alcanzado o superado", ROJO)
+            elif porcentaje >= 80.0:
+                insignia = _insignia("Alerta 80%: cerca del límite", AMARILLO)
+            else:
+                insignia = _insignia("Vas bien", VERDE)
+
+            with st.container(border=True):
+                col_info, col_btn = st.columns([5, 1])
+                with col_info:
+                    st.markdown(
+                        '<div style="display:flex;justify-content:space-between;align-items:center;gap:1rem;flex-wrap:wrap;">'
+                        '<div style="font-size:1.1rem;font-weight:600;">' + html.escape(str(cat_nombre)) + "</div>"
+                        + insignia + "</div>",
+                        unsafe_allow_html=True,
+                    )
+                with col_btn:
                     if st.button("Eliminar", key=f"del_pres_{mes_a_mostrar}_{p['id']}"):
                         ok, mensaje = db.borrar_presupuesto(id_usuario, p["id"])
                         if ok:
-                            st.success(mensaje)
+                            st.session_state["pres_aviso"] = mensaje
                             st.rerun()
                         else:
                             st.error(mensaje)
 
-                if porcentaje >= 100.0:
-                    st.error(f"🚨 Alerta (100%): Se alcanzó o superó el límite de **{cat_nombre}** en {mes_a_mostrar} (\\${gastado:.2f} de \\${limite:.2f}).")
-                elif porcentaje >= 80.0:
-                    st.warning(f"⚠️ Alerta (80%): Ya llevas el **{porcentaje:.1f}%** del presupuesto de **{cat_nombre}** en {mes_a_mostrar} (\\${gastado:.2f} de \\${limite:.2f}).")
-                st.divider()
+                st.markdown(_barra(porcentaje, color), unsafe_allow_html=True)
+                st.markdown(
+                    '<div style="font-size:.9rem;opacity:.85;">Gastado &#36;' + f"{gastado:,.2f}"
+                    + " de &#36;" + f"{limite:,.2f}" + " · " + f"{porcentaje:.1f}" + "%</div>",
+                    unsafe_allow_html=True,
+                )

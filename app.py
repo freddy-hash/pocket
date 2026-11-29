@@ -1,11 +1,12 @@
 import streamlit as st
 from src.ui import auth_ui, bienvenida, estilos, gastos_ui, graficos_ui, idioma, login_fondo, presupuestos_ui, metas_ui, reportes_ui
+from streamlit_option_menu import option_menu
+
 st.set_page_config(page_title="Pocket", page_icon="💰")
 estilos.aplicar_estilos()
 idioma.forzar_espanol()
 bienvenida.mostrar_bienvenida()
 st.title("💰 Pocket")
-
 
 usuario = auth_ui.usuario_actual()
 
@@ -13,14 +14,23 @@ if usuario is None:
     login_fondo.aplicar_fondo_login()
     st.write("Controla tus gastos personales. Inicia sesión o crea tu cuenta.")
     auth_ui.mostrar_autenticacion()
-    
 else:
     auth_ui.mostrar_barra_usuario()
     st.success(f"Bienvenida/o, {usuario['nombre']}.")
-    
-    # Menú lateral para cambiar entre módulos
-    opcion = st.sidebar.radio("Navegación", ["Gastos", "Presupuestos", "Metas de Ahorro", "Reportes"])
-    
+
+    with st.sidebar:
+        opcion = option_menu(
+            "Pocket",
+            ["Gastos", "Presupuestos", "Metas de Ahorro", "Reportes"],
+            icons=["wallet2", "pie-chart", "bullseye", "file-earmark-bar-graph"],
+            default_index=0,
+            styles={
+                "container": {"background-color": "transparent", "padding": "0"},
+                "icon": {"color": "#D4AF37"},
+                "nav-link-selected": {"background-color": "#D4AF37", "color": "#0A1A33"},
+            },
+        )
+
     if opcion == "Gastos":
         gastos_ui.mostrar_formulario_gasto(usuario["id"])
         gastos_ui.mostrar_lista_gastos(usuario["id"])

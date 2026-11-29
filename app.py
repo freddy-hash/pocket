@@ -1,9 +1,10 @@
 import streamlit as st
-from src.ui import auth_ui, bienvenida, estilos, gastos_ui, graficos_ui, idioma, login_fondo, presupuestos_ui, metas_ui, reportes_ui
+from src.ui import auth_ui, bienvenida, estilos, gastos_ui, graficos_ui, idioma, login_fondo, presupuestos_ui, metas_ui, pulido, reportes_ui
 from streamlit_option_menu import option_menu
 
 st.set_page_config(page_title="Pocket", page_icon="💰")
 estilos.aplicar_estilos()
+pulido.aplicar_pulido()
 idioma.forzar_espanol()
 bienvenida.mostrar_bienvenida()
 st.title("💰 Pocket")
@@ -16,7 +17,9 @@ if usuario is None:
     auth_ui.mostrar_autenticacion()
 else:
     auth_ui.mostrar_barra_usuario()
-    st.success(f"Bienvenida/o, {usuario['nombre']}.")
+    if not st.session_state.get("saludo_visto"):
+        st.session_state["saludo_visto"] = True
+        st.toast(f"Bienvenida/o, {usuario['nombre']}", icon="✅")
 
     with st.sidebar:
         opcion = option_menu(

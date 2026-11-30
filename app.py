@@ -1,5 +1,6 @@
 import streamlit as st
-from src.ui import auth_ui, bienvenida, contexto, estilos, gastos_ui, graficos_ui, idioma, login_fondo, negocio_ui, presupuestos_ui, metas_ui, pulido, reportes_ui
+from src.database import perfil
+from src.ui import auth_ui, bienvenida, contexto, estilos, gastos_ui, graficos_ui, idioma, login_fondo, negocio_ui, perfil_ui, presupuestos_ui, metas_ui, pulido, reportes_ui
 from streamlit_option_menu import option_menu
 
 st.set_page_config(page_title="Pocket", page_icon="💰")
@@ -20,6 +21,14 @@ else:
     if not st.session_state.get("saludo_visto"):
         st.session_state["saludo_visto"] = True
         st.toast(f"Bienvenida/o, {usuario['nombre']}", icon="✅")
+
+    if contexto.es_negocio():
+        if st.session_state.get("perfil_uid") != usuario["id"]:
+            st.session_state["perfil_negocio"] = perfil.obtener_perfil(usuario["id"])
+            st.session_state["perfil_uid"] = usuario["id"]
+        if not contexto.tipo_negocio():
+            perfil_ui.mostrar_configuracion(usuario)
+            st.stop()
 
     menu = contexto.menu_items()
     with st.sidebar:

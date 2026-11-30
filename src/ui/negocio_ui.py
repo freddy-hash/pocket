@@ -4,7 +4,8 @@ from datetime import date
 import plotly.graph_objects as go
 import streamlit as st
 
-from src.database import db
+from src.database import db, perfil
+from src.ui import contexto
 
 DORADO = "#D4AF37"
 AZUL = "#3B82F6"
@@ -113,10 +114,17 @@ def mostrar_negocio(id_usuario):
         st.toast(aviso, icon="✅")
 
     ingresos = db.listar_ingresos(id_usuario)
-    gastos = db.listar_gastos(id_usuario)
+    todos = db.listar_gastos(id_usuario)
+    gastos = [g for g in todos if g["categoria"] != perfil.CATEGORIA_AJENA]
+    ajenos = len(todos) - len(gastos)
 
-    st.subheader("Tu negocio")
+    st.subheader(contexto.nombre_negocio())
+    tipo = contexto.tipo_negocio()
+    if tipo:
+        st.caption(tipo)
     _mostrar_resumen(ingresos, gastos)
+    if ajenos:
+        st.caption(f"{ajenos} gasto(s) ajeno(s) al negocio no se descuentan de tu ganancia.")
 
     st.subheader("Registrar venta")
     st.session_state.setdefault("venta_monto", 0.0)

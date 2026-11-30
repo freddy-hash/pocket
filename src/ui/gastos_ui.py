@@ -4,7 +4,7 @@ from datetime import date
 import streamlit as st
 
 from src.database import db
-from src.ui import contexto
+from src.ui import contexto, sugerencias
 
 COLORES = {
     "Comida y bebida": "#D4AF37",
@@ -23,6 +23,7 @@ COLORES = {
     "Publicidad y marketing": "#F472B6",
     "Impuestos y permisos": "#EF4444",
     "Equipo y mantenimiento": "#FB923C",
+    "Gasto ajeno al negocio": "#94A3B8",
 }
 COLOR_DEFECTO = "#94A3B8"
 
@@ -44,17 +45,30 @@ def _sugerir_categoria(descripcion):
 
 
 def _al_cambiar_descripcion():
-    """Se ejecuta al presionar Enter en la descripción: pone la categoría sugerida (solo cuenta personal)."""
-    if contexto.es_negocio():
-        st.session_state["gasto_sugerida"] = None
-        return
-    sugerida = _sugerir_categoria(st.session_state.get("gasto_descripcion", ""))
-    nombres = [c["nombre"] for c in db.listar_categorias("personal")]
-    if sugerida in nombres:
-        st.session_state["gasto_categoria"] = sugerida
-        st.session_state["gasto_sugerida"] = sugerida
+    """Se ejecuta al presionar Enter o salir del campo: propone la categoría."""
+    nombres = [c["nombre"] for c in db.listar_categorias(contexto.tipo_cuenta())]
+    descripcion = st.session_state.get("gasto_descripcion", "")
+
+    s = sugerencias.sugerir(descripcion, nombres, contexto.es_negocio(), contexto.tipo_negocio())
+    categoria = s["categoria"]
+
+    if categoria is None and not contexto.es_negocio():
+        propuesta = _sugerir_categoria(descripcion)
+        if propuesta in nombres:
+            categoria = propuesta
+
+    if categoria:
+        st.session_state["gasto_categoria"] = categoria
+        st.session_state["gasto_sugerida"] = categoria
     else:
         st.session_state["gasto_sugerida"] = None
+    st.session_state["gasto_aviso_ajeno"] = s["palabra"] if s["ajeno"] else None
+
+
+def _limpiar_aviso():
+    """Si la persona cambia la categoría a mano, se quita el aviso."""
+    st.session_state["gasto_aviso_ajeno"] = None
+    st.session_state["gasto_sugerida"] = None
 
 
 def _guardar_gasto(id_usuario):
@@ -73,6 +87,7 @@ def _guardar_gasto(id_usuario):
         st.session_state["gasto_descripcion"] = ""
         st.session_state["gasto_fecha"] = date.today()
         st.session_state["gasto_sugerida"] = None
+        st.session_state["gasto_aviso_ajeno"] = None
 
 
 def _mostrar_resumen(id_usuario):
@@ -124,6 +139,7 @@ def mostrar_formulario_gasto(id_usuario):
     st.session_state.setdefault("gasto_fecha", date.today())
     st.session_state.setdefault("gasto_categoria", nombres[0])
     st.session_state.setdefault("gasto_sugerida", None)
+    st.session_state.setdefault("gasto_aviso_ajeno", None)
     if st.session_state["gasto_categoria"] not in nombres:
         st.session_state["gasto_categoria"] = nombres[0]
         st.session_state["gasto_sugerida"] = None
@@ -142,12 +158,19 @@ def mostrar_formulario_gasto(id_usuario):
                 + html.escape(sugerida) + "</span>",
                 unsafe_allow_html=True,
             )
+        palabra = st.session_state.get("gasto_aviso_ajeno")
+        if palabra and contexto.es_negocio():
+            st.warning(
+                f"«{palabra}» no parece un gasto de tu negocio ({contexto.tipo_negocio()}). "
+                "Quedó como gasto ajeno y no se descuenta de tu ganancia. "
+                "Si sí es del negocio, cambia el rubro."
+            )
         col1, col2 = st.columns(2)
         with col1:
             st.number_input("Monto (USD)", min_value=0.0, step=0.5, format="%.2f", key="gasto_monto")
         with col2:
             st.date_input("Fecha", key="gasto_fecha")
-        st.selectbox(contexto.t("gasto_cat"), nombres, key="gasto_categoria")
+        st.selectbox(contexto.t("gasto_cat"), nombres, key="gasto_categoria", on_change=_limpiar_aviso)
         st.button("Guardar gasto", on_click=_guardar_gasto, args=(id_usuario,))
 
     resultado = st.session_state.pop("gasto_resultado", None)

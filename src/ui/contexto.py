@@ -36,8 +36,8 @@ TEXTOS = {
         "gasto_lista": "Gastos del negocio",
         "gasto_mes": "Gastos de este mes",
         "gasto_top": "Mayor rubro de gasto",
-        "gasto_desc": "Descripción del gasto (ej. compra de mercadería)",
-        "gasto_cat": "Rubro del gasto",
+        "gasto_desc": "Descripción del gasto (presiona Enter para sugerir el rubro)",
+        "gasto_cat": "Rubro del gasto (sugerido automáticamente, puedes cambiarlo)",
         "graf_titulo": "Gastos del negocio en gráficos",
         "pres_titulo": "Presupuesto operativo mensual",
         "pres_limite": "Tope de gasto operativo ($)",
@@ -65,6 +65,19 @@ def es_negocio():
 
 def t(clave):
     return TEXTOS[tipo_cuenta()][clave]
+
+
+def perfil_negocio():
+    """Datos del negocio guardados en la sesión (nombre y tipo)."""
+    return st.session_state.get("perfil_negocio") or {}
+
+
+def tipo_negocio():
+    return perfil_negocio().get("tipo_negocio")
+
+
+def nombre_negocio():
+    return perfil_negocio().get("nombre_negocio") or "Tu negocio"
 
 
 def menu_items():

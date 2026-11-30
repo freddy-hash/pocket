@@ -1,55 +1,16 @@
-import sqlite3
 from datetime import date
 
 import pytest
 
 from src.analytics import inteligencia
-from src.database import db
+from src.database import db, demo
 
 
 @pytest.fixture
 def db_temporal(tmp_path, monkeypatch):
     ruta = tmp_path / "pocket_test.db"
     monkeypatch.setattr(db, "RUTA_DB", ruta)
-
-    con_base = sqlite3.connect(ruta)
-    con_base.executescript(
-        """
-        CREATE TABLE IF NOT EXISTS usuarios (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            nombre TEXT NOT NULL,
-            usuario TEXT NOT NULL UNIQUE,
-            "contraseña" TEXT NOT NULL
-        );
-        CREATE TABLE IF NOT EXISTS categorias (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            nombre TEXT NOT NULL UNIQUE
-        );
-        CREATE TABLE IF NOT EXISTS transacciones (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            monto REAL NOT NULL CHECK (monto > 0),
-            descripcion TEXT NOT NULL,
-            fecha TEXT NOT NULL,
-            id_categoria INTEGER NOT NULL,
-            id_usuario INTEGER NOT NULL,
-            FOREIGN KEY (id_categoria) REFERENCES categorias(id),
-            FOREIGN KEY (id_usuario) REFERENCES usuarios(id)
-        );
-        """
-    )
-    con_base.commit()
-    con_base.close()
-
     con = db.conectar()
-    con.executemany(
-        "INSERT OR IGNORE INTO categorias (nombre, tipo) VALUES (?, 'personal')",
-        [
-            ("Comida y bebida",),
-            ("Transporte",),
-            ("Servicios basicos",),
-        ],
-    )
-    con.commit()
     con.close()
     return ruta
 
@@ -131,9 +92,22 @@ def test_recurrentes_cuentas_negocio_y_asistente(db_temporal, monkeypatch):
     assert db.marcar_cuenta_cobrar_pagada(uid, cc_id, registrar_como_venta=True)[0]
     assert len(db.listar_ingresos(uid)) == 1
 
-    resp, fuente = inteligencia.responder_asistente(uid, "¿Cómo va mi mes?", "negocio")
+    resp, fuente = inteligencia.responder_asistente(uid, "si quiero ahorrar dos mil dolares", "negocio")
     assert fuente == "local"
     assert "$" in resp
 
     ok_del, _ = db.eliminar_cuenta_usuario(uid, "Clave123")
     assert ok_del
+
+
+def test_arranque_nube_desde_cero(tmp_path, monkeypatch):
+    ruta_nube = tmp_path / "contenedor_limpio" / "pocket.db"
+    monkeypatch.setattr(db, "RUTA_DB", ruta_nube)
+
+    demo.asegurar_demos(forzar=False)
+
+    ok_p, up = db.iniciar_sesion("demo_personal", "Pocket2026")
+    ok_n, un = db.iniciar_sesion("demo_negocio", "Tienda2026")
+    assert ok_p and ok_n
+    assert len(db.listar_gastos(up["id"])) > 0
+    assert len(db.listar_ingresos(un["id"])) > 0

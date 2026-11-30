@@ -9,6 +9,17 @@ import bcrypt
 # Ruta a la base de datos: pocket/data/pocket.db
 RUTA_DB = Path(__file__).resolve().parent.parent.parent / "data" / "pocket.db"
 
+CATEGORIAS_PERSONAL = [
+    "Comida y bebida",
+    "Transporte",
+    "Servicios basicos",
+    "Educación y materiales",
+    "Entretenimiento y salidas",
+    "Ropa y compras personales",
+    "Gastos medicos",
+    "Hogar renta y ahorro",
+]
+
 CATEGORIAS_INGRESO_PERSONAL = [
     "Salario y quincena",
     "Trabajo independiente",
@@ -27,6 +38,34 @@ CATEGORIAS_INGRESO_NEGOCIO = [
 ]
 
 METODOS_PAGO = ["Efectivo", "Transferencia", "Tarjeta", "Chivo / QR", "Otro"]
+
+# Tablas base (se crean solas si la app arranca desde cero en la nube)
+SQL_TABLAS_BASE = """
+CREATE TABLE IF NOT EXISTS usuarios (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    nombre TEXT NOT NULL,
+    usuario TEXT NOT NULL UNIQUE,
+    "contraseña" TEXT NOT NULL,
+    tipo_cuenta TEXT NOT NULL DEFAULT 'personal'
+);
+
+CREATE TABLE IF NOT EXISTS categorias (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    nombre TEXT NOT NULL UNIQUE,
+    tipo TEXT NOT NULL DEFAULT 'personal'
+);
+
+CREATE TABLE IF NOT EXISTS transacciones (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    monto REAL NOT NULL CHECK (monto > 0),
+    descripcion TEXT NOT NULL,
+    fecha TEXT NOT NULL,
+    id_categoria INTEGER NOT NULL,
+    id_usuario INTEGER NOT NULL,
+    FOREIGN KEY (id_categoria) REFERENCES categorias(id),
+    FOREIGN KEY (id_usuario) REFERENCES usuarios(id)
+);
+"""
 
 # Tablas nuevas de la Entrega 2 (se crean solas si no existen)
 SQL_TABLAS_NUEVAS = """
@@ -177,7 +216,7 @@ def _agregar_columna_si_falta(conexion, tabla, columna, definicion):
 
 def _asegurar_columna_tipo(conexion):
     columnas = [f["name"] for f in conexion.execute("PRAGMA table_info(usuarios)").fetchall()]
-    if "tipo_cuenta" not in columnas:
+    if columnas and "tipo_cuenta" not in columnas:
         conexion.execute(
             "ALTER TABLE usuarios ADD COLUMN tipo_cuenta TEXT NOT NULL DEFAULT 'personal'"
         )
@@ -217,6 +256,24 @@ def _asegurar_columnas_feria(conexion):
     conexion.commit()
 
 
+def _asegurar_categorias_base(conexion):
+    try:
+        columnas = [f["name"] for f in conexion.execute("PRAGMA table_info(categorias)").fetchall()]
+        if "tipo" not in columnas:
+            conexion.execute(
+                "ALTER TABLE categorias ADD COLUMN tipo TEXT NOT NULL DEFAULT 'personal'"
+            )
+        existentes = {f["nombre"] for f in conexion.execute("SELECT nombre FROM categorias").fetchall()}
+        for nombre in CATEGORIAS_PERSONAL:
+            if nombre not in existentes:
+                conexion.execute(
+                    "INSERT INTO categorias (nombre, tipo) VALUES (?, 'personal')", (nombre,)
+                )
+        conexion.commit()
+    except sqlite3.Error:
+        conexion.rollback()
+
+
 def _asegurar_categorias_negocio(conexion):
     try:
         columnas = [f["name"] for f in conexion.execute("PRAGMA table_info(categorias)").fetchall()]
@@ -236,13 +293,16 @@ def _asegurar_categorias_negocio(conexion):
 
 
 def conectar():
-    """Abre la conexión a pocket.db y la devuelve."""
+    """Abre la conexión a pocket.db y crea tablas base, migraciones e índices si faltan."""
+    RUTA_DB.parent.mkdir(parents=True, exist_ok=True)
     conexion = sqlite3.connect(RUTA_DB)
     conexion.row_factory = sqlite3.Row
+    conexion.executescript(SQL_TABLAS_BASE)
     conexion.executescript(SQL_TABLAS_NUEVAS)
     conexion.executescript(SQL_INGRESOS)
     conexion.executescript(SQL_TABLAS_FERIA)
     _asegurar_columna_tipo(conexion)
+    _asegurar_categorias_base(conexion)
     _asegurar_categorias_negocio(conexion)
     _asegurar_columnas_feria(conexion)
     return conexion
@@ -402,8 +462,6 @@ def _normalizar_texto(texto):
     t = unicodedata.normalize("NFD", str(texto or "").lower().strip())
     return "".join(c for c in t if unicodedata.category(c) != "Mn")
 
-
-# ---------- Gastos y aprendizaje ----------
 
 def registrar_gasto(id_usuario, monto, descripcion, id_categoria, fecha=None):
     descripcion = (descripcion or "").strip()
@@ -574,8 +632,6 @@ def listar_categorias(tipo="personal"):
         conexion.close()
 
 
-# ---------- Presupuestos ----------
-
 def guardar_presupuesto(id_usuario, id_categoria, limite, mes=None):
     limite = _numero_positivo(limite)
     if limite is None:
@@ -669,7 +725,6 @@ def copiar_presupuestos_mes_anterior(id_usuario, mes_destino=None):
 
 
 def sugerir_limites_presupuesto(id_usuario, tipo_cuenta="personal"):
-    """Calcula un límite sugerido (+10% colchón redondeado a $5) por categoría según los últimos 3 meses."""
     hoy = date.today()
     hace_90 = (hoy - timedelta(days=90)).isoformat()
     conexion = conectar()
@@ -702,8 +757,6 @@ def sugerir_limites_presupuesto(id_usuario, tipo_cuenta="personal"):
     finally:
         conexion.close()
 
-
-# ---------- Metas de ahorro ----------
 
 def crear_meta(id_usuario, nombre, monto_objetivo, fecha_limite=""):
     nombre = (nombre or "").strip()
@@ -800,8 +853,6 @@ def borrar_meta(id_usuario, id_meta):
     finally:
         conexion.close()
 
-
-# ---------- Ingresos y ventas ----------
 
 def registrar_ingreso(
     id_usuario,
@@ -915,8 +966,6 @@ def borrar_ingreso(id_usuario, id_ingreso):
         conexion.close()
 
 
-# ---------- Pagos recurrentes ----------
-
 def siguiente_fecha_recurrente(fecha_iso, frecuencia, dia_cobro=1):
     base = datetime.strptime(str(fecha_iso)[:10], "%Y-%m-%d").date()
     if frecuencia == "semanal":
@@ -927,7 +976,6 @@ def siguiente_fecha_recurrente(fecha_iso, frecuencia, dia_cobro=1):
         anio = base.year + 1
         ultimo = calendar.monthrange(anio, base.month)[1]
         return date(anio, base.month, min(dia_cobro or base.day, ultimo)).isoformat()
-    # mensual
     anio = base.year + (1 if base.month == 12 else 0)
     mes = 1 if base.month == 12 else base.month + 1
     ultimo = calendar.monthrange(anio, mes)[1]
@@ -1049,7 +1097,6 @@ def borrar_recurrente(id_usuario, id_rec):
 
 
 def registrar_cobro_recurrente(id_usuario, id_rec):
-    """Registra el gasto del pago recurrente y avanza su próximo cobro."""
     conexion = conectar()
     try:
         rec = conexion.execute(
@@ -1074,8 +1121,6 @@ def registrar_cobro_recurrente(id_usuario, id_rec):
     finally:
         conexion.close()
 
-
-# ---------- Cuentas por cobrar y por pagar (Negocio) ----------
 
 def crear_cuenta_cobrar(id_usuario, cliente, concepto, monto, fecha_vencimiento):
     cliente = (cliente or "").strip()
@@ -1210,8 +1255,6 @@ def borrar_cuenta_pagar(id_usuario, id_cuenta):
     finally:
         conexion.close()
 
-
-# ---------- Alertas, Chat Asistente y Ajustes ----------
 
 def crear_alerta_si_nueva(id_usuario, tipo, titulo, mensaje, severidad="info", referencia_clave=""):
     conexion = conectar()

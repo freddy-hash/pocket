@@ -1,7 +1,10 @@
 import html
+import math
+from datetime import date, timedelta
 
 import streamlit as st
 
+from src.analytics import inteligencia
 from src.database import db
 from src.ui import contexto
 from src.utils.validaciones import validar_monto, validar_texto_no_vacio
@@ -36,20 +39,34 @@ def _encabezado(nombre: str, porcentaje: float, completa: bool) -> str:
     )
 
 
+def _aporte_semanal_sugerido(faltan: float, fecha_limite: str) -> str:
+    if faltan <= 0 or not fecha_limite:
+        return ""
+    try:
+        limite = date.fromisoformat(str(fecha_limite)[:10])
+    except ValueError:
+        return ""
+    dias = (limite - date.today()).days
+    if dias <= 0:
+        return f" · Fecha límite ({fecha_limite}) alcanzada"
+    semanas = max(1, math.ceil(dias / 7.0))
+    cuota = faltan / semanas
+    return f" · Fecha límite: {fecha_limite} · Aporte semanal recomendado: ${cuota:,.2f}"
+
+
 def mostrar_seccion_metas(id_usuario: int):
-    """Muestra el formulario para crear metas y la lista interactiva con opciones de abono."""
     if st.session_state.pop("meta_festejo", False):
         st.balloons()
     aviso = st.session_state.pop("meta_aviso", None)
     if aviso:
-        st.toast(aviso, icon="✅")
+        st.toast(aviso)
 
     st.subheader(contexto.t("meta_titulo"))
-
     tab_crear, tab_listar = st.tabs([contexto.t("meta_tab1"), contexto.t("meta_tab2")])
 
     with tab_crear:
         with st.container(border=True):
+            usar_fecha = st.checkbox("Definir fecha límite opcional para calcular aporte semanal", value=False)
             with st.form("form_meta", border=False):
                 nombre = st.text_input(contexto.t("meta_nombre"))
                 col_a, col_b = st.columns(2)
@@ -57,8 +74,11 @@ def mostrar_seccion_metas(id_usuario: int):
                     monto_objetivo = st.number_input("Monto objetivo ($)", min_value=1.0, step=50.0, format="%.2f")
                 with col_b:
                     ahorro_inicial = st.number_input(contexto.t("meta_inicial"), min_value=0.0, step=10.0, format="%.2f")
-
-                enviar = st.form_submit_button("Guardar meta")
+                fecha_lim = ""
+                if usar_fecha:
+                    f_sel = st.date_input("Fecha límite", value=date.today() + timedelta(days=90))
+                    fecha_lim = f_sel.isoformat()
+                enviar = st.form_submit_button("Guardar meta", type="primary")
 
         if enviar:
             ok_nombre, nombre_limpio = validar_texto_no_vacio(nombre, "El nombre de la meta")
@@ -83,8 +103,8 @@ def mostrar_seccion_metas(id_usuario: int):
                 id_usuario=id_usuario,
                 nombre=nombre_limpio,
                 monto_objetivo=float(objetivo_validado),
+                fecha_limite=fecha_lim,
             )
-
             if not ok:
                 st.error(mensaje)
                 return
@@ -93,20 +113,13 @@ def mostrar_seccion_metas(id_usuario: int):
                 metas_actuales = db.listar_metas(id_usuario)
                 if metas_actuales:
                     meta_creada = metas_actuales[-1]
-                    ok_abono, msg_abono = db.abonar_meta(id_usuario, meta_creada["id"], inicial_validado)
-                    if not ok_abono:
-                        st.session_state["meta_aviso"] = (
-                            f"{mensaje} Sin embargo, no se pudo aplicar el aporte inicial: {msg_abono}"
-                        )
-                        st.rerun()
-                        return
+                    db.abonar_meta(id_usuario, meta_creada["id"], inicial_validado, nota="Aporte inicial")
 
             st.session_state["meta_aviso"] = mensaje
             st.rerun()
 
     with tab_listar:
         metas = db.listar_metas(id_usuario)
-
         if not metas:
             with st.container(border=True):
                 st.markdown("**Aún no tienes metas**")
@@ -135,11 +148,11 @@ def mostrar_seccion_metas(id_usuario: int):
         for m in metas:
             ahorrado = float(m.get("monto_ahorrado", 0.0) or 0.0)
             objetivo = float(m.get("monto_objetivo", 0.0) or 0.0)
-
             porcentaje = (ahorrado / objetivo * 100.0) if objetivo > 0 else 0.0
             completa = objetivo > 0 and ahorrado >= objetivo
             faltan = max(objetivo - ahorrado, 0.0)
             color = VERDE if completa else DORADO
+            texto_semanal = _aporte_semanal_sugerido(faltan, m.get("fecha_limite", ""))
 
             with st.container(border=True):
                 st.markdown(_encabezado(m["nombre"], porcentaje, completa), unsafe_allow_html=True)
@@ -151,7 +164,9 @@ def mostrar_seccion_metas(id_usuario: int):
                         '<div style="font-size:.9rem;opacity:.85;">' + html.escape(contexto.t("meta_progreso"))
                         + " &#36;" + f"{ahorrado:,.2f}"
                         + " de &#36;" + f"{objetivo:,.2f}" + " · Faltan &#36;" + f"{faltan:,.2f}"
-                        + " · Creada " + html.escape(str(m["fecha_creacion"])) + "</div>",
+                        + " · Creada " + html.escape(str(m["fecha_creacion"]))
+                        + html.escape(texto_semanal)
+                        + "</div>",
                         unsafe_allow_html=True,
                     )
                 with col2:
@@ -163,16 +178,14 @@ def mostrar_seccion_metas(id_usuario: int):
                         else:
                             st.error(mensaje)
 
-                with st.expander(f"Abonar a '{m['nombre']}'"):
+                with st.expander(f"Abonar o ver historial de '{m['nombre']}'"):
                     with st.form(f"form_abonar_{m['id']}", border=False):
-                        monto_abono = st.number_input(
-                            "Monto a abonar ($)",
-                            min_value=0.1,
-                            step=5.0,
-                            format="%.2f",
-                            key=f"input_abono_{m['id']}",
+                        f_m1, f_m2 = st.columns([1.2, 2])
+                        monto_abono = f_m1.number_input(
+                            "Monto a abonar ($)", min_value=0.1, step=5.0, format="%.2f", key=f"input_abono_{m['id']}"
                         )
-                        btn_abonar = st.form_submit_button("Confirmar abono")
+                        nota_abono = f_m2.text_input("Nota opcional", value="Abono a meta", key=f"nota_abono_{m['id']}")
+                        btn_abonar = st.form_submit_button("Confirmar abono", type="primary")
 
                     if btn_abonar:
                         ok_abono_val, abono_validado = validar_monto(monto_abono)
@@ -180,12 +193,19 @@ def mostrar_seccion_metas(id_usuario: int):
                             st.error(abono_validado)
                         else:
                             ok_abono, msg_abono = db.abonar_meta(
-                                id_usuario, m["id"], float(abono_validado)
+                                id_usuario, m["id"], float(abono_validado), nota=nota_abono
                             )
                             if ok_abono:
+                                inteligencia.evaluar_alertas(id_usuario)
                                 if objetivo > 0 and ahorrado < objetivo and ahorrado + float(abono_validado) >= objetivo:
                                     st.session_state["meta_festejo"] = True
                                 st.session_state["meta_aviso"] = msg_abono
                                 st.rerun()
                             else:
                                 st.error(msg_abono)
+
+                    abonos = db.listar_abonos_meta(id_usuario, m["id"])
+                    if abonos:
+                        st.caption("Historial de abonos:")
+                        for ab in abonos[:15]:
+                            st.write(f"- {ab['fecha']} · **+${ab['monto']:,.2f}** · {ab['nota']}")

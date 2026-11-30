@@ -30,8 +30,9 @@ def _figura_dona(gastos):
     figura.update_layout(
         paper_bgcolor="rgba(0,0,0,0)",
         plot_bgcolor="rgba(0,0,0,0)",
+        font=dict(color="#94A3B8"),
         margin=dict(t=10, b=10, l=10, r=10),
-        height=400,
+        height=390,
         legend=dict(orientation="h", y=-0.1),
         annotations=[
             dict(
@@ -39,7 +40,7 @@ def _figura_dona(gastos):
                 x=0.5,
                 y=0.5,
                 showarrow=False,
-                font=dict(size=18),
+                font=dict(size=18, color="#D4AF37"),
             )
         ],
     )
@@ -70,8 +71,9 @@ def _figura_barras(gastos):
     figura.update_layout(
         paper_bgcolor="rgba(0,0,0,0)",
         plot_bgcolor="rgba(0,0,0,0)",
+        font=dict(color="#94A3B8"),
         margin=dict(t=30, b=10, l=10, r=10),
-        height=400,
+        height=390,
         yaxis=dict(showgrid=False, visible=False),
         xaxis=dict(showgrid=False),
     )

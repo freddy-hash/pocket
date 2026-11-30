@@ -4,6 +4,7 @@ from datetime import date
 
 import streamlit as st
 
+from src.analytics import inteligencia
 from src.database import db
 from src.ui import contexto
 from src.utils.validaciones import validar_fecha_iso, validar_monto
@@ -14,7 +15,6 @@ ROJO = "#EF4444"
 
 
 def _validar_mes_aaaamm(mes_str: str) -> tuple[bool, str]:
-    """Valida que el mes tenga formato AAAA-MM usando validar_fecha_iso."""
     mes_limpio = (mes_str or "").strip()
     if not re.fullmatch(r"\d{4}-\d{2}", mes_limpio):
         return False, "El mes debe tener el formato AAAA-MM (ejemplo: 2026-11)."
@@ -25,20 +25,10 @@ def _validar_mes_aaaamm(mes_str: str) -> tuple[bool, str]:
 
 
 def _obtener_gasto_categoria_mes(id_usuario: int, id_categoria: int, categoria_nombre: str, mes: str) -> float:
-    """Calcula el total gastado por el usuario en una categoría y mes (AAAA-MM)."""
-    if not hasattr(db, "listar_gastos"):
-        return 0.0
-
     try:
         gastos = db.listar_gastos(id_usuario)
-    except TypeError:
-        try:
-            gastos = db.listar_gastos(id_usuario=id_usuario)
-        except Exception:
-            return 0.0
     except Exception:
         return 0.0
-
     if not gastos:
         return 0.0
 
@@ -47,37 +37,28 @@ def _obtener_gasto_categoria_mes(id_usuario: int, id_categoria: int, categoria_n
         fecha_gasto = str(g.get("fecha", ""))
         if not fecha_gasto.startswith(mes):
             continue
-
         coincide_cat = False
         if "id_categoria" in g and g["id_categoria"] is not None:
             coincide_cat = g["id_categoria"] == id_categoria
         if not coincide_cat and "categoria" in g and g["categoria"] is not None:
             coincide_cat = str(g["categoria"]).strip().lower() == categoria_nombre.strip().lower()
-
         if coincide_cat:
             try:
                 total += float(g.get("monto", 0.0) or 0.0)
             except (TypeError, ValueError):
                 continue
-
     return round(total, 2)
 
 
 def _obtener_meses_disponibles(id_usuario: int, mes_actual: str) -> list[str]:
-    """Reúne el mes actual y los meses presentes en los presupuestos del usuario."""
     meses = {mes_actual}
     try:
-        todos_presupuestos = db.listar_presupuestos(id_usuario)
-        if isinstance(todos_presupuestos, list):
-            for p in todos_presupuestos:
-                m = str(p.get("mes", "")).strip()
-                if re.fullmatch(r"\d{4}-\d{2}", m):
-                    meses.add(m)
-    except TypeError:
-        pass
+        for p in db.listar_presupuestos(id_usuario):
+            m = str(p.get("mes", "")).strip()
+            if re.fullmatch(r"\d{4}-\d{2}", m):
+                meses.add(m)
     except Exception:
         pass
-
     return sorted(meses, reverse=True)
 
 
@@ -108,15 +89,13 @@ def _insignia(texto: str, color: str) -> str:
 
 
 def mostrar_seccion_presupuestos(id_usuario: int):
-    """Muestra el formulario para establecer presupuestos y el seguimiento por mes."""
     aviso = st.session_state.pop("pres_aviso", None)
     if aviso:
-        st.toast(aviso, icon="✅")
+        st.toast(aviso)
 
     st.subheader(contexto.t("pres_titulo"))
 
     tab_crear, tab_listar = st.tabs([contexto.t("pres_tab1"), contexto.t("pres_tab2")])
-
     categorias = db.listar_categorias(contexto.tipo_cuenta())
     cat_dict = {cat["nombre"]: cat["id"] for cat in categorias}
     mes_actual = date.today().strftime("%Y-%m")
@@ -132,19 +111,16 @@ def mostrar_seccion_presupuestos(id_usuario: int):
 
                 limite_input = st.number_input(contexto.t("pres_limite"), min_value=0.0, step=10.0, format="%.2f")
                 mes_input = st.text_input("Mes (AAAA-MM)", value=mes_actual)
-
-                enviar = st.form_submit_button("Guardar presupuesto")
+                enviar = st.form_submit_button("Guardar presupuesto", type="primary")
 
         if enviar:
             if not categoria_nombre:
                 st.error("Selecciona una categoría válida.")
                 return
-
             ok_monto, res_monto = validar_monto(limite_input)
             if not ok_monto:
                 st.error(res_monto)
                 return
-
             ok_mes, res_mes = _validar_mes_aaaamm(mes_input)
             if not ok_mes:
                 st.error(res_mes)
@@ -157,12 +133,45 @@ def mostrar_seccion_presupuestos(id_usuario: int):
                 limite=res_monto,
                 mes=res_mes,
             )
-
             if ok:
+                inteligencia.evaluar_alertas(id_usuario)
                 st.session_state["pres_aviso"] = mensaje
                 st.rerun()
             else:
                 st.error(mensaje)
+
+        a1, a2 = st.columns(2)
+        with a1:
+            if st.button("Copiar presupuestos del mes anterior", use_container_width=True, key="btn_copy_prev_pres"):
+                ok_c, msg_c = db.copiar_presupuestos_mes_anterior(id_usuario, mes_actual)
+                if ok_c:
+                    st.session_state["pres_aviso"] = msg_c
+                    st.rerun()
+                else:
+                    st.info(msg_c)
+        with a2:
+            if st.button("Sugerir límites según tu historial", use_container_width=True, key="btn_sug_limites"):
+                st.session_state["mostrar_sug_pres"] = not st.session_state.get("mostrar_sug_pres", False)
+
+        if st.session_state.get("mostrar_sug_pres"):
+            sugerencias = db.sugerir_limites_presupuesto(id_usuario, contexto.tipo_cuenta())
+            if not sugerencias:
+                st.info("Aún no hay suficientes gastos en los últimos 3 meses para calcular sugerencias.")
+            else:
+                with st.container(border=True):
+                    st.markdown("**Límites sugeridos (promedio 3 meses + 10% de margen)**")
+                    for s in sugerencias:
+                        sc1, sc2 = st.columns([3.5, 1.5])
+                        sc1.write(
+                            f"**{s['categoria']}** — Promedio: ${s['promedio_mensual']:,.2f} · Sugerido: **${s['limite_sugerido']:,.2f}**"
+                        )
+                        if sc2.button("Aplicar", key=f"apl_sug_{s['id_categoria']}", use_container_width=True):
+                            ok_a, msg_a = db.guardar_presupuesto(
+                                id_usuario, s["id_categoria"], s["limite_sugerido"], mes_actual
+                            )
+                            if ok_a:
+                                st.session_state["pres_aviso"] = f"Aplicado a {s['categoria']}"
+                                st.rerun()
 
     with tab_listar:
         meses_opciones = _obtener_meses_disponibles(id_usuario, mes_actual)
@@ -174,11 +183,7 @@ def mostrar_seccion_presupuestos(id_usuario: int):
                 index=meses_opciones.index(mes_actual) if mes_actual in meses_opciones else 0,
             )
         with col_custom:
-            mes_manual = st.text_input(
-                "O escribe otro mes (AAAA-MM)",
-                value="",
-                placeholder="Ej. 2026-12",
-            )
+            mes_manual = st.text_input("O escribe otro mes (AAAA-MM)", value="", placeholder="Ej. 2026-12")
 
         mes_a_mostrar = mes_seleccionado
         if mes_manual.strip():
@@ -193,7 +198,7 @@ def mostrar_seccion_presupuestos(id_usuario: int):
         if not presupuestos:
             with st.container(border=True):
                 st.markdown(f"**Sin presupuestos en {mes_a_mostrar}**")
-                st.write("Establece uno en la pestaña de al lado y aparecerá aquí.")
+                st.write("Establece uno en la pestaña de al lado o copia los del mes anterior.")
             return
 
         filas = []

@@ -1,5 +1,5 @@
 import streamlit as st
-from src.ui import auth_ui, bienvenida, estilos, gastos_ui, graficos_ui, idioma, login_fondo, presupuestos_ui, metas_ui, pulido, reportes_ui
+from src.ui import auth_ui, bienvenida, contexto, estilos, gastos_ui, graficos_ui, idioma, login_fondo, negocio_ui, presupuestos_ui, metas_ui, pulido, reportes_ui
 from streamlit_option_menu import option_menu
 
 st.set_page_config(page_title="Pocket", page_icon="💰")
@@ -13,7 +13,7 @@ usuario = auth_ui.usuario_actual()
 
 if usuario is None:
     login_fondo.aplicar_fondo_login()
-    st.write("Controla tus gastos personales. Inicia sesión o crea tu cuenta.")
+    st.write("Controla tus finanzas personales o las de tu negocio. Inicia sesión o crea tu cuenta.")
     auth_ui.mostrar_autenticacion()
 else:
     auth_ui.mostrar_barra_usuario()
@@ -21,11 +21,12 @@ else:
         st.session_state["saludo_visto"] = True
         st.toast(f"Bienvenida/o, {usuario['nombre']}", icon="✅")
 
+    menu = contexto.menu_items()
     with st.sidebar:
-        opcion = option_menu(
-            "Pocket",
-            ["Gastos", "Presupuestos", "Metas de Ahorro", "Reportes"],
-            icons=["wallet2", "pie-chart", "bullseye", "file-earmark-bar-graph"],
+        elegida = option_menu(
+            contexto.t("menu_titulo"),
+            [m[1] for m in menu],
+            icons=[m[2] for m in menu],
             default_index=0,
             styles={
                 "container": {"background-color": "transparent", "padding": "0"},
@@ -33,14 +34,17 @@ else:
                 "nav-link-selected": {"background-color": "#D4AF37", "color": "#0A1A33"},
             },
         )
+    opcion = next(m[0] for m in menu if m[1] == elegida)
 
-    if opcion == "Gastos":
+    if opcion == "negocio":
+        negocio_ui.mostrar_negocio(usuario["id"])
+    elif opcion == "gastos":
         gastos_ui.mostrar_formulario_gasto(usuario["id"])
         gastos_ui.mostrar_lista_gastos(usuario["id"])
         graficos_ui.mostrar_grafico(usuario["id"])
-    elif opcion == "Presupuestos":
+    elif opcion == "presupuestos":
         presupuestos_ui.mostrar_seccion_presupuestos(usuario["id"])
-    elif opcion == "Metas de Ahorro":
+    elif opcion == "metas":
         metas_ui.mostrar_seccion_metas(usuario["id"])
-    elif opcion == "Reportes":
+    elif opcion == "reportes":
         reportes_ui.mostrar_seccion_reportes(usuario["id"])

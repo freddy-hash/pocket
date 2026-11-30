@@ -2,6 +2,7 @@ import plotly.graph_objects as go
 import streamlit as st
 
 from src.database import db
+from src.ui import contexto
 from src.ui.gastos_ui import COLORES, COLOR_DEFECTO
 
 MESES = ["Ene", "Feb", "Mar", "Abr", "May", "Jun", "Jul", "Ago", "Sep", "Oct", "Nov", "Dic"]
@@ -78,7 +79,7 @@ def _figura_barras(gastos):
 
 
 def mostrar_grafico(id_usuario):
-    st.subheader("Tus gastos en gráficos")
+    st.subheader(contexto.t("graf_titulo"))
 
     gastos = db.listar_gastos(id_usuario)
     if not gastos:

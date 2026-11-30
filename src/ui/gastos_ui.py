@@ -4,6 +4,7 @@ from datetime import date
 import streamlit as st
 
 from src.database import db
+from src.ui import contexto
 
 COLORES = {
     "Comida y bebida": "#D4AF37",
@@ -14,6 +15,14 @@ COLORES = {
     "Ropa y compras personales": "#FB923C",
     "Gastos medicos": "#EF4444",
     "Hogar renta y ahorro": "#22D3EE",
+    "Inventario y mercadería": "#D4AF37",
+    "Sueldos y personal": "#3B82F6",
+    "Alquiler del local": "#A78BFA",
+    "Servicios del negocio": "#10B981",
+    "Transporte y entregas": "#22D3EE",
+    "Publicidad y marketing": "#F472B6",
+    "Impuestos y permisos": "#EF4444",
+    "Equipo y mantenimiento": "#FB923C",
 }
 COLOR_DEFECTO = "#94A3B8"
 
@@ -35,9 +44,12 @@ def _sugerir_categoria(descripcion):
 
 
 def _al_cambiar_descripcion():
-    """Se ejecuta al presionar Enter en la descripción: pone la categoría sugerida."""
+    """Se ejecuta al presionar Enter en la descripción: pone la categoría sugerida (solo cuenta personal)."""
+    if contexto.es_negocio():
+        st.session_state["gasto_sugerida"] = None
+        return
     sugerida = _sugerir_categoria(st.session_state.get("gasto_descripcion", ""))
-    nombres = [c["nombre"] for c in db.listar_categorias()]
+    nombres = [c["nombre"] for c in db.listar_categorias("personal")]
     if sugerida in nombres:
         st.session_state["gasto_categoria"] = sugerida
         st.session_state["gasto_sugerida"] = sugerida
@@ -47,7 +59,7 @@ def _al_cambiar_descripcion():
 
 def _guardar_gasto(id_usuario):
     """Guarda el gasto y limpia el formulario si todo sale bien."""
-    ids = {c["nombre"]: c["id"] for c in db.listar_categorias()}
+    ids = {c["nombre"]: c["id"] for c in db.listar_categorias(contexto.tipo_cuenta())}
     ok, mensaje = db.registrar_gasto(
         id_usuario,
         st.session_state["gasto_monto"],
@@ -91,31 +103,34 @@ def _mostrar_resumen(id_usuario):
     c1, c2, c3 = st.columns(3)
     with c1:
         with st.container(border=True):
-            st.metric("Gastado este mes", f"${este_mes:,.2f}", delta=delta, delta_color="inverse")
+            st.metric(contexto.t("gasto_mes"), f"${este_mes:,.2f}", delta=delta, delta_color="inverse")
     with c2:
         with st.container(border=True):
             st.metric("Mes anterior", f"${anterior:,.2f}")
     with c3:
         with st.container(border=True):
-            st.caption("Donde más gastas")
+            st.caption(contexto.t("gasto_top"))
             st.markdown(f"**{top}**")
 
 
 def mostrar_formulario_gasto(id_usuario):
     _mostrar_resumen(id_usuario)
-    st.subheader("Registrar gasto")
+    st.subheader(contexto.t("gasto_form"))
 
-    nombres = [c["nombre"] for c in db.listar_categorias()]
+    nombres = [c["nombre"] for c in db.listar_categorias(contexto.tipo_cuenta())]
 
     st.session_state.setdefault("gasto_monto", 0.0)
     st.session_state.setdefault("gasto_descripcion", "")
     st.session_state.setdefault("gasto_fecha", date.today())
     st.session_state.setdefault("gasto_categoria", nombres[0])
     st.session_state.setdefault("gasto_sugerida", None)
+    if st.session_state["gasto_categoria"] not in nombres:
+        st.session_state["gasto_categoria"] = nombres[0]
+        st.session_state["gasto_sugerida"] = None
 
     with st.container(border=True):
         st.text_input(
-            "Descripción (presiona Enter para sugerir la categoría)",
+            contexto.t("gasto_desc"),
             key="gasto_descripcion",
             on_change=_al_cambiar_descripcion,
         )
@@ -132,7 +147,7 @@ def mostrar_formulario_gasto(id_usuario):
             st.number_input("Monto (USD)", min_value=0.0, step=0.5, format="%.2f", key="gasto_monto")
         with col2:
             st.date_input("Fecha", key="gasto_fecha")
-        st.selectbox("Categoría (sugerida automáticamente, puedes cambiarla)", nombres, key="gasto_categoria")
+        st.selectbox(contexto.t("gasto_cat"), nombres, key="gasto_categoria")
         st.button("Guardar gasto", on_click=_guardar_gasto, args=(id_usuario,))
 
     resultado = st.session_state.pop("gasto_resultado", None)
@@ -149,7 +164,7 @@ def _tarjeta(g):
     descripcion = html.escape(str(g["descripcion"] or "Sin descripción"))
     categoria = html.escape(str(g["categoria"]))
     fecha = html.escape(str(g["fecha"])[:10])
-    monto = f"${g['monto']:,.2f}"
+    monto = f"&#36;{g['monto']:,.2f}"
     return (
         '<div style="display:flex;justify-content:space-between;align-items:center;gap:1rem;'
         'margin-bottom:.6rem;padding:.8rem 1rem;border-radius:14px;'
@@ -161,7 +176,7 @@ def _tarjeta(g):
 
 
 def mostrar_lista_gastos(id_usuario):
-    st.subheader("Mis gastos")
+    st.subheader(contexto.t("gasto_lista"))
 
     gastos = db.listar_gastos(id_usuario)
     if not gastos:

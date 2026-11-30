@@ -31,14 +31,72 @@ CREATE TABLE IF NOT EXISTS metas_ahorro (
 );
 """
 
+# Modo negocio: ventas o ingresos
+SQL_INGRESOS = """
+CREATE TABLE IF NOT EXISTS ingresos (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    id_usuario INTEGER NOT NULL,
+    monto REAL NOT NULL CHECK (monto > 0),
+    descripcion TEXT NOT NULL,
+    fecha TEXT NOT NULL,
+    FOREIGN KEY (id_usuario) REFERENCES usuarios(id)
+);
+"""
+
+# Categorías propias del modo negocio
+CATEGORIAS_NEGOCIO = [
+    "Inventario y mercadería",
+    "Sueldos y personal",
+    "Alquiler del local",
+    "Servicios del negocio",
+    "Transporte y entregas",
+    "Publicidad y marketing",
+    "Impuestos y permisos",
+    "Equipo y mantenimiento",
+]
+
+
+def _asegurar_columna_tipo(conexion):
+    """Agrega la columna tipo_cuenta a usuarios si todavía no existe."""
+    columnas = [f["name"] for f in conexion.execute("PRAGMA table_info(usuarios)").fetchall()]
+    if "tipo_cuenta" not in columnas:
+        conexion.execute(
+            "ALTER TABLE usuarios ADD COLUMN tipo_cuenta TEXT NOT NULL DEFAULT 'personal'"
+        )
+        conexion.commit()
+
+
+def _asegurar_categorias_negocio(conexion):
+    """Marca las categorías actuales como personales y agrega las del negocio."""
+    try:
+        columnas = [f["name"] for f in conexion.execute("PRAGMA table_info(categorias)").fetchall()]
+        if "tipo" not in columnas:
+            conexion.execute(
+                "ALTER TABLE categorias ADD COLUMN tipo TEXT NOT NULL DEFAULT 'personal'"
+            )
+        existentes = {f["nombre"] for f in conexion.execute("SELECT nombre FROM categorias").fetchall()}
+        for nombre in CATEGORIAS_NEGOCIO:
+            if nombre not in existentes:
+                conexion.execute(
+                    "INSERT INTO categorias (nombre, tipo) VALUES (?, 'negocio')", (nombre,)
+                )
+        conexion.commit()
+    except sqlite3.Error:
+        conexion.rollback()
+
+
 def conectar():
     """Abre la conexión a pocket.db y la devuelve."""
     conexion = sqlite3.connect(RUTA_DB)
     conexion.row_factory = sqlite3.Row  # permite leer columnas por nombre
     conexion.executescript(SQL_TABLAS_NUEVAS)  # crea las tablas nuevas si no existen
+    conexion.executescript(SQL_INGRESOS)
+    _asegurar_columna_tipo(conexion)
+    _asegurar_categorias_negocio(conexion)
     return conexion
 
-def registrar_usuario(nombre, usuario, contrasena):
+
+def registrar_usuario(nombre, usuario, contrasena, tipo_cuenta="personal"):
     """Registra un usuario nuevo. Devuelve (True/False, mensaje)."""
     nombre = nombre.strip()
     usuario = usuario.strip()
@@ -58,8 +116,8 @@ def registrar_usuario(nombre, usuario, contrasena):
     conexion = conectar()
     try:
         conexion.execute(
-            'INSERT INTO usuarios (nombre, usuario, "contraseña") VALUES (?, ?, ?)',
-            (nombre, usuario, hash_contrasena),
+            'INSERT INTO usuarios (nombre, usuario, "contraseña", tipo_cuenta) VALUES (?, ?, ?, ?)',
+            (nombre, usuario, hash_contrasena, "negocio" if tipo_cuenta == "negocio" else "personal"),
         )
         conexion.commit()
         return True, "Usuario registrado correctamente."
@@ -67,6 +125,7 @@ def registrar_usuario(nombre, usuario, contrasena):
         return False, "Ese usuario ya existe."
     finally:
         conexion.close()
+
 
 def iniciar_sesion(usuario, contrasena):
     """Verifica usuario y contraseña. Devuelve (True, datos) o (False, mensaje)."""
@@ -80,7 +139,7 @@ def iniciar_sesion(usuario, contrasena):
     conexion = conectar()
     try:
         fila = conexion.execute(
-            'SELECT id, nombre, usuario, "contraseña" AS hash FROM usuarios WHERE usuario = ?',
+            'SELECT id, nombre, usuario, tipo_cuenta, "contraseña" AS hash FROM usuarios WHERE usuario = ?',
             (usuario,),
         ).fetchone()
     finally:
@@ -91,7 +150,12 @@ def iniciar_sesion(usuario, contrasena):
         return False, "Usuario o contraseña incorrectos."
 
     if bcrypt.checkpw(contrasena.encode("utf-8"), fila["hash"].encode("utf-8")):
-        return True, {"id": fila["id"], "nombre": fila["nombre"], "usuario": fila["usuario"]}
+        return True, {
+            "id": fila["id"],
+            "nombre": fila["nombre"],
+            "usuario": fila["usuario"],
+            "tipo_cuenta": fila["tipo_cuenta"],
+        }
 
     return False, "Usuario o contraseña incorrectos."
 
@@ -156,17 +220,23 @@ def listar_gastos(id_usuario):
         conexion.close()
 
 
-def listar_categorias():
-    """Devuelve las categorías como lista de diccionarios (id, nombre). La interfaz la usa para el menú."""
+def listar_categorias(tipo="personal"):
+    """Devuelve las categorías (id, nombre) del tipo pedido: 'personal' o 'negocio'."""
     conexion = conectar()
     try:
-        filas = conexion.execute("SELECT id, nombre FROM categorias ORDER BY id").fetchall()
+        try:
+            filas = conexion.execute(
+                "SELECT id, nombre FROM categorias WHERE tipo = ? ORDER BY id", (tipo,)
+            ).fetchall()
+        except sqlite3.Error:
+            filas = []
+        if not filas:
+            filas = conexion.execute("SELECT id, nombre FROM categorias ORDER BY id").fetchall()
         return [dict(fila) for fila in filas]
     finally:
         conexion.close()
 
 
-        
 def _numero_positivo(valor):
     """Convierte a número con 2 decimales. Devuelve None si no es válido o no es mayor que cero."""
     try:
@@ -334,5 +404,66 @@ def borrar_meta(id_usuario, id_meta):
         return True, "Meta eliminada."
     finally:
         conexion.close()
-        
 
+
+# ---------- Modo negocio: ventas ----------
+
+def registrar_ingreso(id_usuario, monto, descripcion, fecha=None):
+    """Registra una venta o ingreso. Devuelve (True/False, mensaje)."""
+    descripcion = (descripcion or "").strip()
+    monto = _numero_positivo(monto)
+    if monto is None:
+        return False, "El monto debe ser un número mayor que cero."
+    if not descripcion:
+        return False, "La descripción no puede estar vacía."
+
+    if fecha is None:
+        fecha = date.today().isoformat()
+    else:
+        try:
+            fecha = datetime.strptime(str(fecha), "%Y-%m-%d").date().isoformat()
+        except ValueError:
+            return False, "La fecha debe tener el formato AAAA-MM-DD."
+
+    conexion = conectar()
+    try:
+        if conexion.execute("SELECT 1 FROM usuarios WHERE id = ?", (id_usuario,)).fetchone() is None:
+            return False, "El usuario no existe."
+        conexion.execute(
+            "INSERT INTO ingresos (id_usuario, monto, descripcion, fecha) VALUES (?, ?, ?, ?)",
+            (id_usuario, monto, descripcion, fecha),
+        )
+        conexion.commit()
+        return True, "Venta registrada correctamente."
+    finally:
+        conexion.close()
+
+
+def listar_ingresos(id_usuario):
+    """Devuelve las ventas de un usuario (más recientes primero)."""
+    conexion = conectar()
+    try:
+        filas = conexion.execute(
+            "SELECT id, fecha, monto, descripcion FROM ingresos "
+            "WHERE id_usuario = ? ORDER BY fecha DESC, id DESC",
+            (id_usuario,),
+        ).fetchall()
+        return [dict(fila) for fila in filas]
+    finally:
+        conexion.close()
+
+
+def borrar_ingreso(id_usuario, id_ingreso):
+    """Borra una venta del usuario. Devuelve (True/False, mensaje)."""
+    conexion = conectar()
+    try:
+        cursor = conexion.execute(
+            "DELETE FROM ingresos WHERE id = ? AND id_usuario = ?",
+            (id_ingreso, id_usuario),
+        )
+        conexion.commit()
+        if cursor.rowcount == 0:
+            return False, "La venta no existe."
+        return True, "Venta eliminada."
+    finally:
+        conexion.close()

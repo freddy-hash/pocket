@@ -5,6 +5,7 @@ from datetime import date
 import streamlit as st
 
 from src.database import db
+from src.ui import contexto
 from src.utils.validaciones import validar_fecha_iso, validar_monto
 
 VERDE = "#10B981"
@@ -112,11 +113,11 @@ def mostrar_seccion_presupuestos(id_usuario: int):
     if aviso:
         st.toast(aviso, icon="✅")
 
-    st.subheader("Presupuestos mensuales")
+    st.subheader(contexto.t("pres_titulo"))
 
-    tab_crear, tab_listar = st.tabs(["Establecer presupuesto", "Ver presupuestos"])
+    tab_crear, tab_listar = st.tabs([contexto.t("pres_tab1"), contexto.t("pres_tab2")])
 
-    categorias = db.listar_categorias()
+    categorias = db.listar_categorias(contexto.tipo_cuenta())
     cat_dict = {cat["nombre"]: cat["id"] for cat in categorias}
     mes_actual = date.today().strftime("%Y-%m")
 
@@ -129,7 +130,7 @@ def mostrar_seccion_presupuestos(id_usuario: int):
                     st.warning("No hay categorías disponibles.")
                     categoria_nombre = None
 
-                limite_input = st.number_input("Límite de gasto ($)", min_value=0.0, step=10.0, format="%.2f")
+                limite_input = st.number_input(contexto.t("pres_limite"), min_value=0.0, step=10.0, format="%.2f")
                 mes_input = st.text_input("Mes (AAAA-MM)", value=mes_actual)
 
                 enviar = st.form_submit_button("Guardar presupuesto")

@@ -39,15 +39,17 @@ def _formulario_registro():
         nombre = st.text_input("Nombre completo")
         usuario = st.text_input("Usuario")
         contrasena = st.text_input("Contraseña (6 a 10 caracteres)", type="password")
+        tipo = st.radio("Tipo de cuenta", ["Personal", "Negocio"], horizontal=True)
         enviar = st.form_submit_button("Crear cuenta")
 
     if enviar:
-        ok, mensaje = db.registrar_usuario(nombre, usuario, contrasena)
-        if not ok:
-            st.error(mensaje)
-            return
+        with st.spinner("Creando tu cuenta..."):
+            ok, mensaje = db.registrar_usuario(nombre, usuario, contrasena, tipo.lower())
+            if not ok:
+                st.error(mensaje)
+                return
 
-        ok, resultado = db.iniciar_sesion(usuario, contrasena)
+            ok, resultado = db.iniciar_sesion(usuario, contrasena)
         if ok:
             st.session_state["usuario"] = resultado
             st.rerun()

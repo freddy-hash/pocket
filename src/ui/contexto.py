@@ -68,7 +68,6 @@ def t(clave):
 
 
 def perfil_negocio():
-    """Datos del negocio guardados en la sesión (nombre y tipo)."""
     return st.session_state.get("perfil_negocio") or {}
 
 
@@ -81,13 +80,30 @@ def nombre_negocio():
 
 
 def menu_items():
-    """Devuelve la lista (clave, etiqueta, ícono) del menú según el tipo de cuenta."""
-    items = [
-        ("gastos", t("menu_gastos"), "wallet2"),
-        ("presupuestos", t("menu_presupuestos"), "pie-chart"),
-        ("metas", t("menu_metas"), "bullseye"),
-        ("reportes", t("menu_reportes"), "file-earmark-bar-graph"),
-    ]
+    """Devuelve (clave, etiqueta, ícono bootstrap) en el mismo orden de tus capturas."""
     if es_negocio():
-        items.insert(0, ("negocio", "Negocio", "shop"))
-    return items
+        return [
+            ("inicio", "Inicio", "house"),
+            ("negocio", "Negocio", "shop"),
+            ("gastos", "Gastos del negocio", "arrow-up-circle"),
+            ("ingresos", "Ventas e ingresos", "arrow-down-circle"),
+            ("recurrentes", "Pagos recurrentes", "calendar-check"),
+            ("presupuestos", "Presupuesto operativo", "pie-chart"),
+            ("metas", "Metas del negocio", "bullseye"),
+            ("reportes", "Reportes", "file-earmark-bar-graph"),
+            ("asistente", "Asistente", "robot"),
+            ("alertas", "Alertas", "bell"),
+            ("ajustes", "Ajustes", "gear"),
+        ]
+    return [
+        ("inicio", "Inicio", "house"),
+        ("gastos", "Gastos", "arrow-up-circle"),
+        ("ingresos", "Ingresos", "arrow-down-circle"),
+        ("recurrentes", "Pagos recurrentes", "calendar-check"),
+        ("presupuestos", "Presupuestos", "pie-chart"),
+        ("metas", "Metas de Ahorro", "bullseye"),
+        ("reportes", "Reportes", "file-earmark-bar-graph"),
+        ("asistente", "Asistente", "robot"),
+        ("alertas", "Alertas", "bell"),
+        ("ajustes", "Ajustes", "gear"),
+    ]

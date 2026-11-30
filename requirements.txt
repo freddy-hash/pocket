@@ -8,3 +8,4 @@ openpyxl>=3.1
 pytest>=7.4
 fpdf2>=2.7
 streamlit-option-menu
+google-genai>=1.0.0
